@@ -785,8 +785,8 @@ Full backup before edits: `../backup_pre_animation_2026-12-24`.
 ## Phase 13 - Map bulbs light the characters; GitHub update (2026-12-24)
 
 Files: `scripts/world_builder.gd`, `scripts/game.gd`, `scripts/bot.gd`,
-`scripts/md3_loader.gd`, `scripts/player.gd`, `tools/test_dev_map.gd`,
-`docs/BULB_LIGHT_REPORT.md`.
+`scripts/md3_loader.gd`, `scripts/player.gd`, `scripts/ui_style.gd`,
+`tools/test_dev_map.gd`, `docs/BULB_LIGHT_REPORT.md`.
 Full backup before edits: `../backup_pre_bulb_light_2026-12-24`.
 
 - Map light on characters (visual only, no new assets): a character that walks under a map
@@ -804,5 +804,8 @@ Full backup before edits: `../backup_pre_bulb_light_2026-12-24`.
   play suite: **147 PASS, 0 FAIL, `TEST SUMMARY fails=0`**; both exit 0. Windowed 1280x720
   frames checked: bot lit under a bulb vs unlit away from it; gun and hands warm under the
   bulb vs cool.
+- Hover scale fix: `UIStyle._scale_to()` checks `has_meta("ui_scale_tween")` before it
+  reads the meta value, so the first mouse hover no longer prints a `get_meta` error in the
+  game log.
 - GitHub: the project is committed and pushed to `mohd5610/assaulted-cube-mohdk` (`main`).
 - Not done: human playtest; the fade in motion was not watched as a video.

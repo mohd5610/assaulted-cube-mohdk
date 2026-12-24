@@ -65,7 +65,7 @@ static func wire_hover_scale(c: Control, hover := 1.035) -> void:
 static func _scale_to(c: Control, target: Vector2, dur: float) -> void:
 	if not is_instance_valid(c) or c.is_queued_for_deletion():
 		return
-	var prev: Variant = c.get_meta("ui_scale_tween", null)
+	var prev: Variant = c.get_meta("ui_scale_tween") if c.has_meta("ui_scale_tween") else null
 	if prev is Tween and (prev as Tween).is_valid():
 		(prev as Tween).kill()
 	c.pivot_offset = c.size * 0.5

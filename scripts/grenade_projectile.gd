@@ -13,6 +13,8 @@ const MAXSPEED := 30.0
 const ROTSPEED := 6.0
 const RADIUS := 0.2
 const TIMETOLIVE_MS := 2000.0
+## Blast damage radius in cubes (AC EXPDAMRAD was 10; Phase 14 request: more range).
+const EXPLOSION_RADIUS := 16.0
 const GRAVITY_PER_MS := 0.5 * 9.81 / 4.0 / 1000.0
 const MD2_PATH := "res://assets/models/weapons/grenade/static/tris.md2"
 const CFG_PATH := "res://assets/models/weapons/grenade/static/md2.cfg"

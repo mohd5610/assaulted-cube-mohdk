@@ -21,12 +21,18 @@ uniform sampler2D tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform vec4 light_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform float alpha_cutoff = 0.9;
 
+// Dark-tone lift (visual only): AC skins are very dark, so plain texture * light is hard
+// to see next to the lit room. Lift the dark tones, then apply the light colour.
+const float MODEL_GAMMA = 0.60;
+const float MODEL_GAIN = 1.35;
+
 void fragment() {
 	vec4 c = texture(tex, UV);
 	if (c.a <= alpha_cutoff) {
 		discard;
 	}
-	ALBEDO = c.rgb * light_color.rgb;
+	vec3 fill = pow(max(c.rgb, vec3(0.0)), vec3(MODEL_GAMMA)) * MODEL_GAIN;
+	ALBEDO = fill * light_color.rgb;
 }
 """
 
@@ -37,13 +43,16 @@ render_mode unshaded, cull_disabled;
 uniform sampler2D tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform vec4 light_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform float alpha_cutoff = 0.9;
+const float MODEL_GAMMA = 0.60;
+const float MODEL_GAIN = 1.35;
 
 void fragment() {
 	vec4 c = texture(tex, UV);
 	if (c.a <= alpha_cutoff) {
 		discard;
 	}
-	ALBEDO = c.rgb * light_color.rgb;
+	vec3 fill = pow(max(c.rgb, vec3(0.0)), vec3(MODEL_GAMMA)) * MODEL_GAIN;
+	ALBEDO = fill * light_color.rgb;
 }
 """
 
@@ -64,13 +73,28 @@ uniform vec4 light_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform float alpha_cutoff = 0.0;
 // Per-instance warm light from a nearby map bulb (set by Player._update_viewmodel_bulb_light).
 instance uniform vec4 bulb_color = vec4(0.0, 0.0, 0.0, 1.0);
+// Dark-tone lift (visual only): AC weapon and hand skins are very dark.
+const float HUD_GAMMA = 0.60;
+const float HUD_GAIN = 1.45;
 
 void fragment() {
 	vec4 c = texture(tex, UV);
+	// Premium first-person shading (visual only): soft top light and a thin rim light from
+	// the triangle normal, on top of the AC light colour and the warm bulb light.
+	vec3 n = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
+	vec3 vdir = normalize(-VERTEX);
+	if (dot(n, vdir) < 0.0) {
+		n = -n;
+	}
+	vec3 up_view = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+	float top = clamp(dot(n, up_view) * 0.5 + 0.5, 0.0, 1.0);
+	float rim = pow(1.0 - clamp(dot(n, vdir), 0.0, 1.0), 2.5);
 	if (c.a <= alpha_cutoff) {
 		discard;
 	}
-	ALBEDO = c.rgb * light_color.rgb + c.rgb * bulb_color.rgb;
+	vec3 fill = pow(max(c.rgb, vec3(0.0)), vec3(HUD_GAMMA)) * HUD_GAIN;
+	vec3 lit = fill * light_color.rgb + fill * bulb_color.rgb;
+	ALBEDO = lit * (0.84 + 0.26 * top) + fill * (rim * 0.18);
 }
 """
 

@@ -92,6 +92,25 @@ const BULB_GLOW_TAU := 0.12
 const BULB_GLOW_COLOR := Color(0.95, 0.78, 0.45)
 const BULB_HALO_COLOR := Color(1.0, 0.86, 0.58, 0.42)
 const BULB_HALO_SIZE := 5.2
+# ---- Phase 14 visual polish (visual only: never changes the sim, aim or hit math) --------
+const VIS_YAW_TAU := 0.045          # render-rate body turn smoothing
+const VIS_LIGHT_TAU := 0.10         # map light smoothing across cells
+const VIS_LEAN_TAU := 0.11          # strafe/run lean easing
+const VIS_BOB_HEIGHT := 0.075       # run bob amplitude in cubes
+const VIS_BOB_TAU := 0.05
+const VIS_RUN_HOLD_MS := 130.0      # keep the run cycle over short strafe pauses
+const VIS_MAX_LEAN_DEG := 4.5       # side lean at full strafe speed
+const VIS_FWD_LEAN_DEG := 3.0       # forward lean at full run speed
+const VIS_LAND_SPRING_HZ := 2.9
+const VIS_LAND_DIP_MAX := 0.34
+const VIS_RECOIL_SHIFT := 0.11
+const VIS_RECOIL_TAU := 0.065
+const VIS_RECOIL_TILT_DEG := 1.6
+const VIS_FLINCH_DEG := 6.0
+const VIS_FLINCH_TAU := 0.09
+const VIS_BREATH_MS := 3900.0
+const VIS_BREATH_SHIFT := 0.012
+const VIS_SHADOW_SIZE := 2.7
 
 var game
 var map: ACMap
@@ -177,6 +196,24 @@ var _has_model := false
 var _bulb_glow: MeshInstance3D
 var _bulb_glow_mat: StandardMaterial3D
 var _bulb_warm := 0.0
+# Phase 14 visual polish state (render only).
+var _vis_yaw := 0.0
+var _vis_pitch := 0.0
+var _vis_light := Color(1, 1, 1)
+var _vis_light_init := false
+var _vis_speed := 0.0
+var _vis_lateral := 0.0
+var _move_hold_ms := 0.0
+var _vis_bob := 0.0
+var _vis_lean := 0.0
+var _vis_lean_fwd := 0.0
+var _land_off := 0.0
+var _land_vel := 0.0
+var _recoil := 0.0
+var _flinch := 0.0
+var _was_onfloor := true
+var _shadow: MeshInstance3D
+var _shadow_mat: StandardMaterial3D
 var _md2: Dictionary = {}
 var _skin_idx := 0
 var deaths := 0
@@ -274,6 +311,7 @@ func _setup_model() -> void:
 	mi.material_override = _mat
 	_has_model = true
 	_build_bulb_glow()
+	_build_contact_shadow()
 
 
 ## Additive warm halo that shows around the model when a map light bulb lights it.
@@ -324,6 +362,72 @@ func _update_bulb_light(delta: float) -> void:
 		_bulb_warm = 0.0
 	_bulb_glow.visible = _bulb_warm > 0.01
 	_bulb_glow_mat.albedo_color = Color(BULB_HALO_COLOR.r, BULB_HALO_COLOR.g, BULB_HALO_COLOR.b, BULB_HALO_COLOR.a * _bulb_warm)
+
+
+## Soft round contact shadow that sits on the floor under the character (visual only).
+func _build_contact_shadow() -> void:
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 1.0))
+	g.set_color(1, Color(1, 1, 1, 0.0))
+	g.add_point(0.55, Color(1, 1, 1, 0.45))
+	var tex := GradientTexture2D.new()
+	tex.gradient = g
+	tex.width = 64
+	tex.height = 64
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(1.0, 0.5)
+	_shadow_mat = StandardMaterial3D.new()
+	_shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_shadow_mat.albedo_texture = tex
+	_shadow_mat.albedo_color = Color(0.02, 0.02, 0.03, 0.0)
+	_shadow_mat.disable_receive_shadows = true
+	_shadow_mat.disable_ambient_light = true
+	_shadow_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_shadow_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_shadow = MeshInstance3D.new()
+	_shadow.name = "ContactShadow"
+	var qm := QuadMesh.new()
+	qm.size = Vector2(VIS_SHADOW_SIZE, VIS_SHADOW_SIZE)
+	_shadow.mesh = qm
+	_shadow.material_override = _shadow_mat
+	_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_shadow.visible = false
+	add_child(_shadow)
+	_shadow.top_level = true
+	_shadow.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
+
+
+## Phase 14 visual only: start the small landing dip spring (same curve as the camera dip).
+func _trigger_landing(fall_ms: float) -> void:
+	var f: float = clampf((fall_ms - 120.0) / 600.0, 0.25, 1.0)
+	_land_vel += VIS_LAND_DIP_MAX * TAU * VIS_LAND_SPRING_HZ * 2.718281828 * f
+
+
+## Soft contact shadow on the floor under the model: grounds the character and shifts/shrinks
+## with jump height. Uses the baked map floor; visual only.
+func _update_contact_shadow(vis_feet: Vector3) -> void:
+	if _shadow == null or _shadow_mat == null:
+		return
+	if not alive or map == null:
+		_shadow.visible = false
+		return
+	var c: Vector2i = map.cell_of_pos(vis_feet)
+	if not map.in_bounds(c.x, c.y):
+		_shadow.visible = false
+		return
+	var floor_y: float = map.floor_at(c.x, c.y)
+	var height: float = vis_feet.y - floor_y
+	if height < -0.5 or height > 8.0:
+		_shadow.visible = false
+		return
+	var k: float = clampf(1.0 - height / 8.0, 0.0, 1.0)
+	var s: float = lerpf(0.55, 1.0, k)
+	_shadow.visible = true
+	_shadow.global_position = Vector3(vis_feet.x, floor_y + 0.035, vis_feet.z)
+	_shadow.scale = Vector3(s, s, s)
+	_shadow_mat.albedo_color = Color(0.02, 0.02, 0.03, 0.55 * k)
 
 
 func eye_position() -> Vector3:
@@ -1102,6 +1206,26 @@ func spawn(sp: Dictionary) -> void:
 	_prev_anim = {}
 	_anim_switch_ms = -1.0e9
 	_last_render_ms = -1.0e9
+	_vis_yaw = _yaw
+	_vis_pitch = motion.pitch
+	_vis_light = map.light_at_pos_smooth(position) if map != null else Color.WHITE
+	_vis_light_init = true
+	_vis_speed = 0.0
+	_vis_lateral = 0.0
+	_move_hold_ms = 0.0
+	_vis_bob = 0.0
+	_vis_lean = 0.0
+	_vis_lean_fwd = 0.0
+	_land_off = 0.0
+	_land_vel = 0.0
+	_recoil = 0.0
+	_flinch = 0.0
+	_was_onfloor = motion.onfloor
+	if _shadow != null:
+		_shadow.visible = false
+		_shadow.scale = Vector3.ONE
+		if _shadow_mat != null:
+			_shadow_mat.albedo_color = Color(0.02, 0.02, 0.03, 0.0)
 	_bulb_warm = 0.0
 	if _bulb_glow != null:
 		_bulb_glow.visible = false
@@ -1130,6 +1254,7 @@ func sim_tick(sim_ms: float, tick_ms: float) -> void:
 		reserve_count -= take
 		reloading = false
 	prev_feet = motion.godot_feet()
+	var before_o := Vector3(motion.o.x, motion.o.y, 0.0)
 	var dt: float = tick_ms / 1000.0
 	repath_ms -= tick_ms
 	strafe_ms -= tick_ms
@@ -1178,6 +1303,7 @@ func sim_tick(sim_ms: float, tick_ms: float) -> void:
 	var did_jump: bool = motion.jumpnext
 	if did_jump:
 		jumps_made += 1
+	var air_before: float = motion.timeinair
 	motion.move_step(tick_ms, sim_ms, _ai_move, _ai_strafe, false, false, false)
 	# AC jump height grows with maxspeed. Bots run at 22 (player 16), so scale the jump
 	# impulse down to the player's jump height (~2.9 cubes) for ledge jumps.
@@ -1185,7 +1311,22 @@ func sim_tick(sim_ms: float, tick_ms: float) -> void:
 		motion.vel.z = 2.0 * JUMP_REF_MAXSPEED / maxf(motion.maxspeed, 1.0)
 	position = motion.godot_feet()
 	_last_pos = position
-	_apply_yaw()
+	# Phase 14 visual-only metrics (never written back to the sim): real ground speed and
+	# side speed for animation sync, strafe lean and run bob.
+	var dt_s: float = tick_ms / 1000.0
+	var disp_ac := Vector2(motion.o.x - before_o.x, motion.o.y - before_o.y)
+	_vis_speed = disp_ac.length() / dt_s
+	var yr_rad: float = deg_to_rad(_yaw)
+	_vis_lateral = disp_ac.dot(Vector2(cos(yr_rad), sin(yr_rad))) / dt_s
+	var trying_now: bool = absf(_ai_move) > 0.05 or absf(_ai_strafe) > 0.05
+	if trying_now or _vis_speed > 1.5:
+		_move_hold_ms = VIS_RUN_HOLD_MS
+	else:
+		_move_hold_ms = maxf(0.0, _move_hold_ms - tick_ms)
+	# Landing: start the small visual dip spring (visual only).
+	if motion.onfloor and not _was_onfloor:
+		_trigger_landing(maxf(air_before, 100.0))
+	_was_onfloor = motion.onfloor
 	# Stuck detection: the bot wants to move but its feet do not advance (wall corner, box
 	# edge, another actor). After 400 ms: drop the path and sidestep for a moment.
 	var trying: bool = absf(_ai_move) > 0.05 or absf(_ai_strafe) > 0.05
@@ -1238,7 +1379,7 @@ func _process(delta: float) -> void:
 	_update_bulb_light(delta)
 	if not _has_model:
 		return
-	_update_visual(float(game.sim_ms))
+	_update_visual(float(game.sim_ms), delta)
 
 
 ## AC md2.h getdefaultanim(): frame/range table indexed by ANIM_*.
@@ -1287,13 +1428,48 @@ func _anim_frames(st: Dictionary, now_ms: float) -> Array:
 
 
 ## AC rendermodel.cpp renderclient() + vertmodel.h calcanimstate()/render().
-func _update_visual(now_ms: float) -> void:
+func _update_visual(now_ms: float, delta: float = 0.016) -> void:
+	var d: float = maxf(delta, 0.0001)
 	var num_frames: int = int(_md2["num_frames"])
 	var anim: int = ANIM_IDLE | ANIM_LOOP
 	var speed := 0.0
 	var basetime: float = -float(_varseed & 0xFFF)
 	var pitch: float = float(motion.pitch) if motion != null else 0.0
 	var sink := 0.0
+	# ---- Phase 14 visual-only polish ------------------------------------------------
+	# Render-rate feet: interpolate between the last two sim ticks (no visible stepping).
+	var alpha: float = clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
+	var vis_feet: Vector3 = position
+	if prev_feet.distance_squared_to(position) < 16.0:
+		vis_feet = prev_feet.lerp(position, alpha)
+	var off_feet: Vector3 = vis_feet - position
+	# Smooth map light across cell borders (bilinear) and over time: no light popping.
+	var target_light: Color = map.light_at_pos_smooth(vis_feet) if map != null else Color.WHITE
+	if not _vis_light_init:
+		_vis_light = target_light
+		_vis_light_init = true
+	else:
+		_vis_light = _vis_light.lerp(target_light, 1.0 - exp(-d / VIS_LIGHT_TAU))
+	# Decay the small visual-only impulse states.
+	_recoil *= exp(-d / VIS_RECOIL_TAU)
+	if _recoil < 0.002:
+		_recoil = 0.0
+	_flinch *= exp(-d / VIS_FLINCH_TAU)
+	if _flinch < 0.002:
+		_flinch = 0.0
+	if _land_off != 0.0 or _land_vel != 0.0:
+		var w: float = TAU * VIS_LAND_SPRING_HZ
+		var x0: float = _land_off
+		var v0: float = _land_vel
+		var b: float = v0 + w * x0
+		var e: float = exp(-w * d)
+		_land_off = (x0 + b * d) * e
+		_land_vel = (v0 - w * b * d) * e
+		if absf(_land_off) < 0.0005 and absf(_land_vel) < 0.01:
+			_land_off = 0.0
+			_land_vel = 0.0
+	var frame_ms_use := 0.0
+	var run_anim := false
 	if not alive:
 		# renderclient(): CS_DEAD -> ANIM_DEATH (basetime = lastpain), after 2000 ms
 		# ANIM_LYING_DEAD|NOINTERP|LOOP and the body sinks: o.z -= t^3/1e10.
@@ -1307,9 +1483,14 @@ func _update_visual(now_ms: float) -> void:
 			var ts: float = t - 2000.0
 			sink = ts * ts / 10000000000.0 * ts
 		_model.visible = t <= 20000.0
+		_vis_bob = 0.0
 	else:
 		_model.visible = true
 		var crouch: bool = motion.crouching
+		var max_spd: float = maxf(motion.maxspeed, 1.0)
+		# Short stop hysteresis keeps the run cycle playing over small strafe pauses, so the
+		# model does not flicker between run and idle while it fights or turns corners.
+		var moving: bool = _move_hold_ms > 0.0 or _vis_speed > 1.5
 		if now_ms - _lastpain_ms < 300.0:
 			anim = ANIM_CROUCH_PAIN if crouch else ANIM_PAIN
 			speed = 75.0
@@ -1320,14 +1501,25 @@ func _update_visual(now_ms: float) -> void:
 			basetime = _lastaction_ms
 		elif not motion.onfloor and motion.timeinair > 50.0:
 			anim = (ANIM_CROUCH_WALK if crouch else ANIM_JUMP) | ANIM_END
-		elif is_zero_approx(_move) and is_zero_approx(_strafe):
+		elif not moving:
 			anim = (ANIM_CROUCH_IDLE if crouch else ANIM_IDLE) | ANIM_LOOP
 		else:
 			anim = (ANIM_CROUCH_WALK if crouch else ANIM_RUN) | ANIM_LOOP
-			# AC: anim.speed = 1860.0 / d->maxspeed (11 crouched, 22 normal; guard 0).
-			speed = 1860.0 / maxf(motion.maxspeed, 1.0)
+			# AC: anim.speed = 1860.0 / d->maxspeed. Phase 14: slow the cycle when the bot
+			# really moves slower than full speed (counter-strafe, sliding along a wall,
+			# stop hold), so the legs match the ground instead of skating.
+			var ratio: float = clampf(_vis_speed / max_spd, 0.35, 1.15)
+			speed = (1860.0 / max_spd) / ratio
+			frame_ms_use = speed
+			run_anim = true
 		if _move < 0.0:
 			anim |= ANIM_REVERSE
+		# Run bob: two small steps per run cycle, scaled with real speed (visual only).
+		var bob_target := 0.0
+		if run_anim and motion.onfloor and frame_ms_use > 0.0:
+			var cycle_ms: float = frame_ms_use * float(maxi(ANIM_RANGE[ANIM_RUN], 1))
+			bob_target = absf(sin(now_ms * TAU / cycle_ms)) * VIS_BOB_HEIGHT * clampf(_vis_speed / max_spd * 1.3, 0.3, 1.0)
+		_vis_bob = lerpf(_vis_bob, bob_target, 1.0 - exp(-d / VIS_BOB_TAU))
 
 	# calcanimstate(): resolve animstate from default table / ANIM_ALL, START|END.
 	var varseed: int = (_varseed + int(basetime)) & 0x7fffffff
@@ -1382,19 +1574,42 @@ func _update_visual(now_ms: float) -> void:
 		_mat.set_shader_parameter("pfr2", pfr2)
 		_mat.set_shader_parameter("pft", pft)
 		_mat.set_shader_parameter("blend", blend)
-		# renderclient(): model light = baked cube light at the model origin (S((int)o.x, (int)o.y)),
-		# and rendergl.cpp draws models while tmu0 is "T * P x 2" -> min(1, 2 * texture * light).
-		var raw: Color = map.light_at_pos(position) if map != null else Color.WHITE
+		# renderclient(): model light = baked cube light at the model origin, drawn with
+		# tmu0 "T * P x 2". Phase 14: smooth (bilinear + time) light plus bulb warmth.
+		var raw: Color = _vis_light
 		var lc := Color(raw.r * 2.0, raw.g * 2.0, raw.b * 2.0)
 		if _bulb_warm > 0.0:
 			lc.r += BULB_GLOW_COLOR.r * _bulb_warm
 			lc.g += BULB_GLOW_COLOR.g * _bulb_warm
 			lc.b += BULB_GLOW_COLOR.b * _bulb_warm
 		_mat.set_shader_parameter("light_color", lc)
+	# Smooth the body aim at render rate (the sim yaw/pitch and the aim ray are untouched).
+	var sim_yaw: float = motion.yaw if motion != null else _yaw
+	var k_yaw: float = 1.0 - exp(-d / VIS_YAW_TAU)
+	_vis_yaw = fposmod(_vis_yaw + wrapf(sim_yaw - _vis_yaw, -180.0, 180.0) * k_yaw, 360.0)
+	_vis_pitch = lerpf(_vis_pitch, 0.1 if not alive else pitch, k_yaw)
+	# Lean, flinch and recoil are visual only: they move the model mesh, not the actor.
+	var target_lean := 0.0
+	var target_fwd := 0.0
+	if alive and motion != null and motion.onfloor:
+		var max_spd2: float = maxf(motion.maxspeed, 1.0)
+		target_lean = clampf(_vis_lateral / max_spd2, -1.0, 1.0) * VIS_MAX_LEAN_DEG
+		target_fwd = clampf(_vis_speed / max_spd2, 0.0, 1.0) * VIS_FWD_LEAN_DEG
+	var k_lean: float = 1.0 - exp(-d / VIS_LEAN_TAU)
+	_vis_lean = lerpf(_vis_lean, target_lean, k_lean)
+	_vis_lean_fwd = lerpf(_vis_lean_fwd, target_fwd, k_lean)
 	# rendermodel(..., yaw+90, pitch/4): Godot basis Ry(90 - yaw) * Rz(-pitch/4).
-	var yaw_deg: float = motion.yaw if motion != null else _yaw
-	basis = Basis(Vector3.UP, deg_to_rad(90.0 - yaw_deg)) * Basis(Vector3.BACK, -deg_to_rad(pitch * 0.25))
-	_model.position = Vector3(0.0, -sink, 0.0)
+	basis = Basis(Vector3.UP, deg_to_rad(90.0 - _vis_yaw)) * Basis(Vector3.BACK, -deg_to_rad(_vis_pitch * 0.25))
+	# Model-local secondary motion: strafe roll (local X), forward lean + flinch + recoil
+	# (local Z), run bob and landing dip (Y), recoil shift (+X is back), idle breathing.
+	var lean_side_rad: float = deg_to_rad(-_vis_lean)
+	var lean_fwd_rad: float = deg_to_rad(_vis_lean_fwd - _flinch * VIS_FLINCH_DEG - _recoil * VIS_RECOIL_TILT_DEG)
+	_model.rotation = Vector3(lean_side_rad, 0.0, lean_fwd_rad)
+	var breath := 0.0
+	if alive:
+		breath = sin(now_ms * TAU / VIS_BREATH_MS) * VIS_BREATH_SHIFT
+	_model.position = Vector3(off_feet.x + _recoil * VIS_RECOIL_SHIFT, off_feet.y - sink + _vis_bob - _land_off + breath, off_feet.z)
+	_update_contact_shadow(vis_feet)
 
 
 static func _yaw_for_ac_dir(dir_ac: Vector3) -> float:
@@ -1619,6 +1834,7 @@ func _shoot(sim_ms: float = -1.0) -> void:
 	if tm == null:
 		return
 	_lastaction_ms = sim_ms
+	_recoil = minf(1.5, _recoil + 0.9)
 	var from_ac: Vector3 = Vector3(motion.o.x, motion.o.y, motion.o.z - 0.2)
 	# AC ShootEnemy(): trace 1000 units along the bot's ACTUAL view angles (yaw/pitch),
 	# then let weapon::attack apply the same assault spread (18, scaled dist/1000).
@@ -1676,6 +1892,7 @@ func take_damage(amount: int, _gun_id: int, _gib: bool, attacker = null) -> bool
 		_see_player = false
 		_jump_pending = false
 		return true
+	_flinch = minf(1.4, _flinch + 0.85)
 	if attacker != null and game != null:
 		on_damaged(attacker, float(game.sim_ms))
 	return false

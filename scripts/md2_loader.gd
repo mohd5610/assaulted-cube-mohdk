@@ -32,6 +32,12 @@ uniform float pfr2 = 0.0;
 uniform float pft = 0.0;
 uniform float blend = 0.0;
 
+// Character fill (visual only): the AC player skins are very dark (mean sRGB about 0.10),
+// so texture * light alone looks near black next to the lit room. Lift the dark tones
+// with a gamma curve and a small gain before the map light and the top/rim shading.
+const float CHAR_GAMMA = 0.58;
+const float CHAR_GAIN = 1.35;
+
 vec3 mdl_sample(float frame, float idx) {
 	vec2 uv = vec2((idx + 0.5) / frame_w, (frame + 0.5) / frame_h);
 	return texture(frames_tex, uv).rgb;
@@ -49,7 +55,21 @@ void vertex() {
 
 void fragment() {
 	vec3 c = texture(skin_tex, UV).rgb;
-	ALBEDO = c * light_color.rgb;
+	vec3 fill = pow(max(c, vec3(0.0)), vec3(CHAR_GAMMA)) * CHAR_GAIN;
+	// Premium character shading (visual only): a soft top light and a thin rim light from
+	// the triangle normal (screen-space derivatives), so the model reads as 3D instead of
+	// a flat textured sprite. light_color stays the baked map light + bulb warmth.
+	vec3 n = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
+	vec3 vdir = normalize(-VERTEX);
+	if (dot(n, vdir) < 0.0) {
+		n = -n;
+	}
+	vec3 up_view = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+	float top = clamp(dot(n, up_view) * 0.5 + 0.5, 0.0, 1.0);
+	float rim = pow(1.0 - clamp(dot(n, vdir), 0.0, 1.0), 2.5);
+	float bright = clamp(dot(light_color.rgb, vec3(0.3333)) * 0.5, 0.35, 1.0);
+	vec3 lit = fill * light_color.rgb;
+	ALBEDO = lit * (0.82 + 0.30 * top) + fill * (rim * 0.22 * bright);
 }
 """
 

@@ -140,6 +140,8 @@ var _land_dip_vel := 0.0
 # Bulb light on the weapon and hands (visual only, not AC): warms up near a map bulb.
 var _vm_lit := 0.0
 var _vm_meshes: Array[MeshInstance3D] = []
+var _vm_bob_phase := 0.0
+var _vm_bob_amt := 0.0
 
 
 func setup(p_game, p_map: ACMap) -> void:
@@ -386,6 +388,8 @@ func spawn_at(sp: Dictionary) -> void:
 	_cam_kick_roll = 0.0
 	_land_dip = 0.0
 	_land_dip_vel = 0.0
+	_vm_bob_phase = 0.0
+	_vm_bob_amt = 0.0
 	_mouse_dx = 0.0
 	_mouse_dy = 0.0
 	_step_timer = 0.0
@@ -1235,6 +1239,12 @@ const VM_BREATH_HZ := 0.32
 ## bulb is near. It fades in and out and never changes the aim.
 const VM_BULB_TAU := 0.12
 const VM_BULB_COLOR := Color(1.0, 0.78, 0.45)
+## Movement bob (visual only, not AC): the weapon dips, sways and rolls a little while
+## moving on the floor. Speed-scaled, so standing still has no bob.
+const VM_STEP_BOB_SHIFT := 0.022
+const VM_STEP_BOB_SIDE := 0.014
+const VM_STEP_BOB_ROLL_DEG := 0.85
+const VM_STEP_BOB_RATE := 1.55
 
 
 ## Visual only: warm bulb light on the weapon and hands when the player is under a bulb.
@@ -1379,6 +1389,17 @@ func _update_viewmodel(delta: float) -> void:
 			lp.y += breath * VM_BREATH_SHIFT
 			var look_b: Basis = Basis(Vector3.UP, deg_to_rad(lag_yaw * VM_LOOK_YAW_DEG)) * Basis(Vector3.BACK, deg_to_rad(lag_yaw * VM_LOOK_ROLL_DEG + breath * VM_BREATH_ROLL_DEG)) * Basis(Vector3.RIGHT, deg_to_rad(-lag_pitch * VM_LOOK_PITCH_DEG))
 			lb = look_b * lb
+			# Movement bob: footstep-rate dip, side sway and roll while moving (visual only).
+			var spd: float = 0.0
+			if _onfloor:
+				spd = clampf(sqrt(_vel.x * _vel.x + _vel.y * _vel.y), 0.0, 1.0)
+			_vm_bob_amt = lerpf(_vm_bob_amt, spd, 1.0 - exp(-maxf(delta, 0.0001) / 0.12))
+			_vm_bob_phase += maxf(delta, 0.0001) * TAU * VM_STEP_BOB_RATE * _vm_bob_amt
+			if _vm_bob_amt > 0.01:
+				lp.x += cos(_vm_bob_phase) * VM_STEP_BOB_SIDE * _vm_bob_amt
+				lp.y += sin(_vm_bob_phase * 2.0) * VM_STEP_BOB_SHIFT * _vm_bob_amt
+				var bob_b: Basis = Basis(Vector3.BACK, deg_to_rad(sin(_vm_bob_phase) * VM_STEP_BOB_ROLL_DEG * _vm_bob_amt))
+				lb = bob_b * lb
 		# ANIM_MIRROR (akimbo off-hand): AC scales model y by -1 -> Godot local z by -1.
 		var mirror_z: float = -1.0 if (current_gun == WeaponDB.AKIMBO and i == 1) else 1.0
 		var c0: Vector3 = lb.x * HUDGUN_BASE_SCALE

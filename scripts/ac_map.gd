@@ -498,6 +498,30 @@ func light_at_pos(p: Vector3) -> Color:
 	return cell_light(c.x, c.y)
 
 
+## Smooth map light: blends the 4 nearest cell lights by position, so a moving model
+## never snaps in brightness when it crosses a cell border (visual only).
+func light_at_pos_smooth(p: Vector3) -> Color:
+	var ax: float = -p.x
+	var ay: float = -p.z
+	# Blend between the 4 nearest cell centres (cell centres sit at +0.5), so the light
+	# is exact at a cell centre and changes smoothly across the border between cells.
+	var gx: float = ax - 0.5
+	var gy: float = ay - 0.5
+	var x0: int = floori(gx)
+	var y0: int = floori(gy)
+	if x0 < 0 or y0 < 0 or x0 + 1 >= ssize or y0 + 1 >= ssize:
+		return light_at_pos(p)
+	var tx: float = gx - float(x0)
+	var ty: float = gy - float(y0)
+	var c00: Color = cell_light(x0, y0)
+	var c10: Color = cell_light(x0 + 1, y0)
+	var c01: Color = cell_light(x0, y0 + 1)
+	var c11: Color = cell_light(x0 + 1, y0 + 1)
+	var a: Color = c00.lerp(c10, tx)
+	var b: Color = c01.lerp(c11, tx)
+	return a.lerp(b, ty)
+
+
 func in_bounds(cx: int, cy: int) -> bool:
 	return cx >= 0 and cy >= 0 and cx < ssize and cy < ssize
 

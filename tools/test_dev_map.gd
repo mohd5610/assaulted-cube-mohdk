@@ -1208,5 +1208,297 @@ func _run() -> void:
 		p_vm_far_col = p._vm_meshes[0].get_instance_shader_parameter("bulb_color") as Color
 	_check("dev_viewmodel_lights_up_near_bulb", p_vm_near_ok and p_vm_far_lit < 0.01 and p_vm_far_col.r < 0.01 and p_vm_far_col.g < 0.01, "lit=%.3f col=(%.2f,%.2f,%.2f) far_lit=%.3f far_col=(%.2f,%.2f,%.2f)" % [p_vm_lit, p_vm_col.r, p_vm_col.g, p_vm_col.b, p_vm_far_lit, p_vm_far_col.r, p_vm_far_col.g, p_vm_far_col.b])
 
+	# ---- Q. Phase 14: wider bomb, smoke plume, bot animation polish, viewmodel bob ------
+	# Blast radius is 16 cubes now (AC EXPDAMRAD was 10).
+	_check("dev_bomb_radius_wider", absf(GrenadeProjectile.EXPLOSION_RADIUS - 16.0) < 0.001, "radius=%.1f" % GrenadeProjectile.EXPLOSION_RADIUS)
+	# Realistic smoke: puffs burst out, grow, rise, turn from warm to grey and fade away.
+	var q_tex: ImageTexture = SmokeFX.cloud_texture()
+	var q_smoke: SmokeFX = SmokeFX.spawn(p_gs.world_root, Vector3(-30.0, 0.5, -64.0), GrenadeProjectile.EXPLOSION_RADIUS)
+	var q_puffs: int = q_smoke.puffs.size()
+	var q_embers: int = q_smoke.embers.size()
+	q_smoke._step(0.12)
+	var q_vis_early: int = 0
+	var q_warm_ok := false
+	var q_y0 := 0.0
+	var q_s0 := 0.0
+	var q_alpha0 := 0.0
+	for qp in q_smoke.puffs:
+		var qn: MeshInstance3D = qp["node"]
+		if qn.visible:
+			q_vis_early += 1
+			var qc: Color = (qp["mat"] as StandardMaterial3D).albedo_color
+			if qc.r > qc.b + 0.08 and qc.a > 0.05:
+				q_warm_ok = true
+			q_y0 = maxf(q_y0, qn.position.y)
+			q_s0 = maxf(q_s0, qn.scale.x)
+			q_alpha0 = maxf(q_alpha0, qc.a)
+	q_smoke._step(0.9)
+	var q_vis_mid: int = 0
+	var q_y1 := 0.0
+	var q_s1 := 0.0
+	var q_alpha1 := 0.0
+	for qp in q_smoke.puffs:
+		var qn2: MeshInstance3D = qp["node"]
+		if qn2.visible:
+			q_vis_mid += 1
+			var qc2: Color = (qp["mat"] as StandardMaterial3D).albedo_color
+			q_y1 = maxf(q_y1, qn2.position.y)
+			q_s1 = maxf(q_s1, qn2.scale.x)
+			q_alpha1 = maxf(q_alpha1, qc2.a)
+	q_smoke._step(7.0)
+	var q_done: bool = q_smoke.is_done() and q_smoke.is_queued_for_deletion()
+	_check("dev_smoke_plume_rises_expands_fades", q_tex != null and q_puffs >= 20 and q_embers >= 12 and q_vis_early >= 10 and q_warm_ok and q_vis_mid >= 10 and q_y1 > q_y0 + 1.0 and q_s1 > q_s0 * 1.3 and q_alpha1 < q_alpha0 and q_done, "puffs=%d embers=%d early=%d mid=%d y=%.2f->%.2f size=%.2f->%.2f alpha=%.2f->%.2f warm=%s done=%s" % [q_puffs, q_embers, q_vis_early, q_vis_mid, q_y0, q_y1, q_s0, q_s1, q_alpha0, q_alpha1, str(q_warm_ok), str(q_done)])
+	# Smooth map light: exact cell value at a cell centre, blended across the border.
+	var qm := ACMap.new()
+	qm.ssize = 4
+	qm.light_ok = true
+	qm.light_r = PackedByteArray()
+	qm.light_g = PackedByteArray()
+	qm.light_b = PackedByteArray()
+	qm.light_r.resize(16)
+	qm.light_g.resize(16)
+	qm.light_b.resize(16)
+	for qy in 4:
+		for qx in 4:
+			var qv: int = 255 if qx >= 1 else 0
+			qm.light_r[qy * 4 + qx] = qv
+			qm.light_g[qy * 4 + qx] = qv
+			qm.light_b[qy * 4 + qx] = qv
+	var qs0: float = qm.light_at_pos_smooth(Vector3(-0.5, 0.0, -0.5)).r
+	var qs1: float = qm.light_at_pos_smooth(Vector3(-1.5, 0.0, -0.5)).r
+	var qsa: float = qm.light_at_pos_smooth(Vector3(-0.8, 0.0, -0.5)).r
+	var qsb: float = qm.light_at_pos_smooth(Vector3(-1.0, 0.0, -0.5)).r
+	var qsc: float = qm.light_at_pos_smooth(Vector3(-1.2, 0.0, -0.5)).r
+	_check("dev_map_light_smooths_between_cells", qs0 < 0.01 and qs1 > 0.99 and absf(qsb - 0.5) < 0.01 and qsa > 0.25 and qsa < 0.35 and qsc > 0.65 and qsc < 0.75, "cell0=%.3f cell1=%.3f border=%.3f a=%.3f c=%.3f" % [qs0, qs1, qsb, qsa, qsc])
+	# Bot animation: idle -> short strafe pause holds RUN (no flicker), and the run cycle
+	# frame time scales with real ground speed (half speed = about twice the frame time).
+	var q_bot: Bot = p_bot
+	var q_bot_save_pos: Vector3 = q_bot.position
+	q_bot.alive = true
+	q_bot.visible = true
+	q_bot.health = 100
+	q_bot.position = Vector3(-30.0, 0.0, -64.0)
+	q_bot.prev_feet = q_bot.position
+	q_bot.motion.onfloor = true
+	q_bot.motion.timeinair = 0.0
+	q_bot.motion.crouching = false
+	q_bot.motion.maxspeed = 22.0
+	q_bot._lastpain_ms = -100000.0
+	q_bot._lastaction_ms = -100000.0
+	q_bot._prev_anim = {}
+	q_bot._cur_anim = {}
+	q_bot._anim_switch_ms = -1.0e9
+	q_bot._move = 1.0
+	q_bot._strafe = 0.0
+	q_bot._move_hold_ms = 0.0
+	q_bot._vis_speed = 0.0
+	q_bot._vis_lateral = 0.0
+	q_bot._update_visual(1000.0, 0.016)
+	var q_idle_anim: int = int(q_bot._cur_anim.get("anim", 0)) & 0xFF
+	q_bot._move = 0.0
+	q_bot._move_hold_ms = 100.0
+	q_bot._vis_speed = 0.0
+	q_bot._update_visual(1200.0, 0.016)
+	var q_hold_anim: int = int(q_bot._cur_anim.get("anim", 0)) & 0xFF
+	q_bot._move = 1.0
+	q_bot._vis_speed = 11.0
+	q_bot._move_hold_ms = 130.0
+	q_bot._update_visual(1400.0, 0.016)
+	var q_half_speed: float = float(q_bot._cur_anim.get("speed", 0.0))
+	q_bot._vis_speed = 22.0
+	q_bot._update_visual(1500.0, 0.016)
+	var q_full_speed: float = float(q_bot._cur_anim.get("speed", 0.0))
+	_check("dev_bot_run_anim_synced", q_idle_anim == Bot.ANIM_IDLE and q_hold_anim == Bot.ANIM_RUN and q_half_speed > q_full_speed * 1.7 and q_half_speed < q_full_speed * 2.3, "idle=%d hold=%d half_ms=%.1f full_ms=%.1f" % [q_idle_anim, q_hold_anim, q_half_speed, q_full_speed])
+	# Bot visual polish: strafe lean, forward lean, run bob, recoil kick, landing dip, contact
+	# shadow on the floor and smooth light on the model.
+	q_bot._vis_speed = 22.0
+	q_bot._vis_lateral = 22.0
+	q_bot._move_hold_ms = 130.0
+	q_bot._move = 1.0
+	q_bot._recoil = 1.0
+	q_bot._land_off = 0.0
+	q_bot._land_vel = 0.0
+	q_bot._vis_lean = 0.0
+	q_bot._vis_lean_fwd = 0.0
+	q_bot._vis_bob = 0.0
+	q_bot._vis_light = Color(0.2, 0.2, 0.2)
+	q_bot._vis_light_init = true
+	q_bot._vis_yaw = q_bot.motion.yaw
+	q_bot._vis_pitch = 0.0
+	var q_bob_max := 0.0
+	for _qi in 20:
+		q_bot._update_visual(2000.0 + float(_qi) * 16.0, 0.016)
+		q_bob_max = maxf(q_bob_max, q_bot._vis_bob)
+	var q_lean_x: float = q_bot._model.rotation.x
+	var q_lean_z: float = q_bot._model.rotation.z
+	var q_recoil_after: float = q_bot._recoil
+	var q_floor: float = p_gs.map.floor_at_pos(q_bot.position)
+	var q_shadow_on: bool = q_bot._shadow != null and q_bot._shadow.visible and absf(q_bot._shadow.global_position.y - (q_floor + 0.035)) < 0.03 and absf(q_bot._shadow.global_position.x - q_bot.position.x) < 0.1
+	q_bot._trigger_landing(600.0)
+	q_bot._update_visual(2500.0, 0.03)
+	var q_land: float = q_bot._land_off
+	for _qi in 40:
+		q_bot._update_visual(2600.0 + float(_qi) * 16.0, 0.016)
+	var q_light_mid: float = q_bot._vis_light.r
+	var q_light_target: float = p_gs.map.light_at_pos_smooth(q_bot.position).r
+	var q_light_col: Color = q_bot._mat.get_shader_parameter("light_color") as Color
+	var q_light_ok: bool = absf(q_light_mid - q_light_target) < 0.02 and q_light_col.r > 0.3
+	_check("dev_bot_visual_polish", q_lean_x < -0.02 and q_lean_z > 0.015 and q_recoil_after < 0.05 and q_bob_max > 0.005 and q_shadow_on and q_land > 0.01 and q_light_ok, "lean_x=%.3f lean_z=%.3f recoil=%.3f bob=%.3f shadow=%s land=%.3f light=%.3f/%.3f col=%.2f" % [q_lean_x, q_lean_z, q_recoil_after, q_bob_max, str(q_shadow_on), q_land, q_light_mid, q_light_target, q_light_col.r])
+	q_bot.position = q_bot_save_pos
+	q_bot.prev_feet = q_bot_save_pos
+	# Dead bots hide the contact shadow.
+	q_bot.alive = false
+	q_bot._update_visual(3400.0, 0.016)
+	var q_shadow_dead: bool = q_bot._shadow != null and not q_bot._shadow.visible
+	q_bot.alive = true
+	_check("dev_bot_shadow_off_when_dead", q_shadow_dead)
+	# Viewmodel movement bob: the gun moves while walking and the aim stays the same.
+	p.spawn_at({"pos": Vector3(-30.0, 0.0, -64.0), "yaw": 0.0})
+	await _wait_physics(3)
+	p.current_gun = WeaponDB.ASSAULT
+	p.akimbo = false
+	p._scoped = false
+	p.crouching = false
+	p._rebuild_viewmodel()
+	p.motion.vel = Vector3.ZERO
+	p._vel = Vector2.ZERO
+	p._onfloor = true
+	p._pitch = 0.0
+	p._pitchvel = 0.0
+	p._now = 3000.0
+	p._vm_bob_amt = 0.0
+	p._vm_bob_phase = 0.0
+	p._update_viewmodel(0.016)
+	var qb_base: Vector3 = p._slots[0].transform.origin
+	var qb_aim: Vector3 = p.aim_dir_ac()
+	p._vel = Vector2(1.0, 0.0)
+	var qb_max := 0.0
+	for _qi in 30:
+		p._update_viewmodel(0.016)
+		qb_max = maxf(qb_max, (p._slots[0].transform.origin - qb_base).length())
+	var qb_aim_d: float = p.aim_dir_ac().distance_to(qb_aim)
+	_check("dev_viewmodel_move_bobs", p._vm_bob_amt > 0.9 and p._vm_bob_phase > 1.0 and qb_max > 0.006 and qb_max < 0.35 and qb_aim_d < 0.0001, "amt=%.3f phase=%.2f shift=%.4f aim_d=%.5f" % [p._vm_bob_amt, p._vm_bob_phase, qb_max, qb_aim_d])
+
+	# ---- R. Character brightness: dark AC skins are lifted before the map light --------
+	# The room is bright but the AC bot and weapon skins are very dark (mean sRGB about 0.10),
+	# so the character shaders lift the dark tones with a gamma curve + gain. Check the real
+	# bot and weapon skins become clearly visible, and all model shaders have the lift.
+	var q_char := _char_lift_stats("res://assets/models/playermodels/CLA/01_redvest.jpg", MD2Loader.SHADER_CODE, "CHAR")
+	var q_hud := _char_lift_stats("res://assets/models/weapons/assault/skin_weapon.jpg", MD3Loader.HUD_SHADER, "HUD")
+	var q_mod_ok: bool = MD3Loader.MODEL_SHADER.find("MODEL_GAMMA") >= 0 and MD3Loader.MODEL_SHADER.find("pow(max(c.rgb") >= 0 and MD3Loader.MODEL_SHADER_DOUBLE.find("MODEL_GAMMA") >= 0 and MD3Loader.MODEL_SHADER_DOUBLE.find("pow(max(c.rgb") >= 0
+	_check("dev_character_skins_lifted_from_dark", q_char["ok"] and q_char["code_ok"] and q_char["plain"] < 0.13 and q_char["lifted"] > 0.26 and q_char["lifted"] < 0.60 and q_hud["ok"] and q_hud["code_ok"] and q_hud["plain"] < 0.13 and q_hud["lifted"] > 0.20 and q_hud["lifted"] < 0.55 and q_mod_ok, "bot plain=%.3f lifted=%.3f (g=%.2f gain=%.2f) hud plain=%.3f lifted=%.3f (g=%.2f gain=%.2f) model=%s" % [q_char["plain"], q_char["lifted"], q_char["gamma"], q_char["gain"], q_hud["plain"], q_hud["lifted"], q_hud["gamma"], q_hud["gain"], str(q_mod_ok)])
+
+	# ---- S. Light gore: a dark red blood splat when a character gets shot ---------------
+	# Direct effect: dark red splat patches and droplets come out, grow, move, fade and free.
+	var s_blood: BloodFX = BloodFX.spawn(p_gs.world_root, Vector3(-30.0, 3.0, -64.0), Vector3(0.0, 0.0, -1.0), 1.0)
+	var s_puffs: int = s_blood.puffs.size() if s_blood != null else 0
+	var s_drops: int = s_blood.drops.size() if s_blood != null else 0
+	var s_group_ok: bool = s_blood != null and s_blood.is_in_group("blood_fx") and p_gs.world_root.get_node_or_null("BloodSplat") != null and BloodFX.splat_texture() != null
+	var s_scale_a := 0.0
+	var s_scale_b := 0.0
+	var s_col_ok := false
+	var s_drop_red := false
+	var s_moved := 0.0
+	if s_blood != null:
+		s_blood._step(0.04)
+		for sg_p in s_blood.puffs:
+			var sg_n: MeshInstance3D = sg_p["node"]
+			if sg_n.visible:
+				s_scale_a = maxf(s_scale_a, sg_n.scale.x)
+				var sg_c: Color = (sg_p["mat"] as StandardMaterial3D).albedo_color
+				s_col_ok = sg_c.r > 0.2 and sg_c.r < 0.75 and sg_c.g < 0.1 and sg_c.b < 0.1 and sg_c.r > sg_c.g * 3.0 and sg_c.a > 0.05
+		for sg_d in s_blood.drops:
+			var sg_dn: MeshInstance3D = sg_d["node"]
+			if sg_dn.visible:
+				s_moved = maxf(s_moved, sg_dn.position.length())
+				var sg_dc: Color = (sg_dn.material_override as StandardMaterial3D).albedo_color
+				s_drop_red = sg_dc.r > 0.25 and sg_dc.r < 0.7 and sg_dc.g < 0.1 and sg_dc.b < 0.1 and sg_dc.r > sg_dc.g * 3.0
+		s_blood._step(0.10)
+		for sg_p2 in s_blood.puffs:
+			var sg_n2: MeshInstance3D = sg_p2["node"]
+			if sg_n2.visible:
+				s_scale_b = maxf(s_scale_b, sg_n2.scale.x)
+	var s_vis_p: int = s_blood.active_puffs() if s_blood != null else 0
+	var s_vis_d: int = s_blood.active_drops() if s_blood != null else 0
+	if s_blood != null:
+		s_blood._step(3.0)
+	var s_done: bool = s_blood != null and s_blood.is_done() and s_blood.is_queued_for_deletion()
+	var s_heavy: BloodFX = BloodFX.spawn(p_gs.world_root, Vector3(-30.0, 3.0, -64.0), Vector3(0.0, 0.0, -1.0), 1.45)
+	var s_heavy_more: bool = s_heavy != null and s_heavy.puffs.size() > s_puffs and s_heavy.drops.size() > s_drops
+	if s_heavy != null:
+		s_heavy._step(3.0)
+	_check("dev_blood_splat_light_gore", s_group_ok and s_puffs >= 2 and s_puffs <= 4 and s_drops >= 5 and s_drops <= 10 and s_vis_p >= 1 and s_vis_d >= 1 and s_col_ok and s_drop_red and s_moved > 0.05 and s_scale_b > s_scale_a and s_done and s_heavy_more, "puffs=%d drops=%d vis=%d/%d col=%s drop_red=%s moved=%.2f scale=%.2f->%.2f done=%s heavy=%s" % [s_puffs, s_drops, s_vis_p, s_vis_d, str(s_col_ok), str(s_drop_red), s_moved, s_scale_a, s_scale_b, str(s_done), str(s_heavy_more)])
+	# A real gunshot on a bot spawns the dark red splat at the hit point and damages the bot.
+	q_bot.spawn({"pos": Vector3(-36.0, 0.0, -64.0), "yaw": 90.0})
+	q_bot.passive = true
+	q_bot.motion.maxspeed = 0.0
+	p.spawn_at({"pos": Vector3(-30.0, 0.0, -64.0), "yaw": 90.0})
+	await _wait_physics(4)
+	var s_before := 0
+	for sg_n3 in get_tree().get_nodes_in_group("blood_fx"):
+		if not (sg_n3 as Node).is_queued_for_deletion():
+			s_before += 1
+	var s_hp: int = q_bot.health
+	var s_res: Dictionary = p_gs.resolve_gun_shot(p, WeaponDB.ASSAULT, p.motion.o, q_bot.motion.o)
+	var s_after := 0
+	var s_shot_blood: BloodFX = null
+	for sg_n4 in get_tree().get_nodes_in_group("blood_fx"):
+		if not (sg_n4 as Node).is_queued_for_deletion():
+			s_after += 1
+			s_shot_blood = sg_n4 as BloodFX
+	var s_hit: bool = bool(s_res["hit_enemy"]) and q_bot.health < s_hp and q_bot.health > 0
+	var s_spawned: bool = s_shot_blood != null and s_after == s_before + 1 and s_shot_blood.puffs.size() >= 2 and s_shot_blood.drops.size() >= 5
+	if s_shot_blood != null:
+		s_shot_blood._step(3.0)
+	_check("dev_gunshot_hit_splats_blood", s_hit and s_spawned, "hit=%s hp=%d->%d blood=%d->%d" % [str(bool(s_res["hit_enemy"])), s_hp, q_bot.health, s_before, s_after])
+	q_bot.health = 100
+	q_bot.alive = true
+	q_bot.position = q_bot_save_pos
+	q_bot.prev_feet = q_bot_save_pos
+	q_bot.passive = true
+	q_bot.motion.maxspeed = 0.0
+
 	print("DEV SUMMARY fails=", _fails)
 	get_tree().quit(1 if _fails > 0 else 0)
+
+
+## Reads a shader's <PREFIX>_GAMMA / <PREFIX>_GAIN constants, applies the same lift to a
+## texture and returns the mean display brightness before and after (0..1).
+func _char_lift_stats(tex_path: String, code: String, prefix: String) -> Dictionary:
+	var out := {"ok": false, "code_ok": false, "plain": 0.0, "lifted": 0.0, "gamma": 0.0, "gain": 0.0}
+	var re_g := RegEx.new()
+	re_g.compile("const float " + prefix + "_GAMMA = ([0-9.]+);")
+	var re_n := RegEx.new()
+	re_n.compile("const float " + prefix + "_GAIN = ([0-9.]+);")
+	var mg := re_g.search(code)
+	var mn := re_n.search(code)
+	if mg == null or mn == null:
+		return out
+	out["gamma"] = float(mg.get_string(1))
+	out["gain"] = float(mn.get_string(1))
+	out["code_ok"] = code.find("pow(max(c") >= 0
+	var tex: Texture2D = load(tex_path) as Texture2D
+	if tex == null:
+		return out
+	var img: Image = tex.get_image()
+	if img == null:
+		return out
+	img.resize(24, 24, Image.INTERPOLATE_BILINEAR)
+	var gamma: float = float(out["gamma"])
+	var gain: float = float(out["gain"])
+	var sum_plain := 0.0
+	var sum_lifted := 0.0
+	var cnt := 0
+	for y in 24:
+		for x in 24:
+			var c: Color = img.get_pixel(x, y)
+			var lin := c.srgb_to_linear()
+			var lift: float = clampf((pow(lin.r, gamma) + pow(lin.g, gamma) + pow(lin.b, gamma)) * gain / 3.0, 0.0, 1.0)
+			var lc := Color(lift, lift, lift).linear_to_srgb()
+			sum_plain += (c.r + c.g + c.b) / 3.0
+			sum_lifted += lc.r
+			cnt += 1
+	out["plain"] = sum_plain / float(cnt)
+	out["lifted"] = sum_lifted / float(cnt)
+	out["ok"] = true
+	return out

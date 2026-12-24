@@ -809,3 +809,66 @@ Full backup before edits: `../backup_pre_bulb_light_2026-12-24`.
   game log.
 - GitHub: the project is committed and pushed to `mohd5610/assaulted-cube-mohdk` (`main`).
 - Not done: human playtest; the fade in motion was not watched as a video.
+
+## Phase 14 - Bomb range, real smoke, bot polish, character lighting (2026-12-24)
+
+Files: `scripts/grenade_projectile.gd`, `scripts/game.gd`, `scripts/impact_fx.gd`,
+`scripts/smoke_fx.gd` (new), `scripts/bot.gd`, `scripts/player.gd`, `scripts/ac_map.gd`,
+`scripts/md2_loader.gd`, `scripts/md3_loader.gd`, `tools/test_play.gd`,
+`tools/test_dev_map.gd`, `docs/BOMB_SMOKE_CHARACTER_REPORT.md`.
+Full backup before edits: `../backup_pre_bomb_smoke_2026-12-24`.
+
+- Bomb range: `GrenadeProjectile.EXPLOSION_RADIUS = 16.0` (was AC `EXPDAMRAD` 10). Damage stays
+  linear `int(200 * (1 - dist / 16))`; `Game._explode_grenade()` and `ImpactFX.explosion()`
+  use the radius for damage, flash layers, sparks and the floor shock ring.
+- Real smoke: new `SmokeFX` (Node3D, group `explosion_smoke`): 34 soft billboard puffs + 22
+  embers; outward burst with drag, wind, buoyant rise, fast growth, hot orange to grey haze,
+  4.2-6.8 s fade; procedural lumpy cloud texture; simulated in `_step()` so headless tests
+  cover it; frees itself when done.
+- Bot animation (visual only): real ground/lateral speed measured from the AC sim; run cycle
+  speed scales with ground speed; 130 ms stop hold; render-rate foot interpolation; smooth
+  body yaw/pitch; strafe and forward lean; run bob; landing dip spring; recoil kick; hit
+  flinch; idle breathing; soft contact shadow that shrinks/fades with jump height.
+- Character lighting: `ACMap.light_at_pos_smooth()` bilinear light blend over cell centres
+  plus temporal smoothing in the bot; MD2 and HUD MD3 shaders add a top light and thin rim
+  light from the triangle normal; Phase 13 bulb warm light is kept.
+- Viewmodel: speed-scaled movement bob (dip, side sway, roll) while moving on the floor;
+  zero at rest; aim unchanged.
+- Tests: `p6_grenade_explosion_50_damage_at_12` (renamed from the old 40-damage test),
+  `p6_grenade_explosion_smoke_spawns`, `p6_grenade_beyond_radius_no_damage`, and section Q in
+  `test_dev_map.gd` (+7). Dev suite: **82 PASS, 0 FAIL**; play suite: **149 PASS, 0 FAIL**.
+- Windowed Forward+ frames checked with a temporary driver (removed): running bot, blast
+  flash/ring, smoke at 0.10/0.65/1.65/3.25 s; no shader errors in the game log.
+- Not done: human playtest; motion not watched as video.
+
+## Follow-up: character brightness (2026-12-24)
+
+The room was lit but the characters stayed very dark: AC player and weapon skins are dark
+images (mean sRGB about 0.10 / 0.05) and the shaders only multiplied them by the map light.
+- `scripts/md2_loader.gd` (bots, corpses, grenade): lift dark tones with `CHAR_GAMMA = 0.58`,
+  `CHAR_GAIN = 1.35` before the map light; top light 0.82..1.12, rim 0.22.
+- `scripts/md3_loader.gd`: `HUD_SHADER` (viewmodel) lifts with `HUD_GAMMA = 0.60`,
+  `HUD_GAIN = 1.45`; world `MODEL_SHADER` / `MODEL_SHADER_DOUBLE` use `MODEL_GAMMA = 0.60`,
+  `MODEL_GAIN = 1.35`. Light colours, bulb light and aim are unchanged; visual only.
+- Test: `dev_character_skins_lifted_from_dark` in `tools/test_dev_map.gd` (section R).
+  Dev suite: **83 PASS, 0 FAIL**.
+- Windowed Forward+ frames checked on `ac_desert` and `dev_test_map`; bot crop mean rose
+  from (18,15,13) to (50,35,34); no shader errors. Backup: `../backup_pre_char_light_2026-12-24`.
+- Not done: human playtest.
+
+## Follow-up: light gore (2026-12-24)
+
+Light gore when a character gets shot: a small dark red blood splat at the hit point.
+- New `scripts/blood_fx.gd` (`BloodFX`, group `blood_fx`): 2-4 dark red splat patches with a
+  procedural splat texture (grow and fade in 0.32-0.50 s) plus 5-10 dark red droplets that
+  fly out, fall and vanish (0.28-0.55 s). The blood sprays back toward the shooter so it
+  stays in view. Simulated in `_step(dt)`; frees itself when done.
+- `scripts/game.gd` `_apply_hit_impact(..., dir_ac)`: calls `BloodFX.spawn` at the hit point
+  for bullets, knife and shotgun blasts. Amount 1.0 normal, 1.2 head, 1.45 sniper/shotgun,
+  0.85 knife. Damage, aim and hit math are unchanged; no new asset files.
+- Tests: section S in `tools/test_dev_map.gd` (+2): `dev_blood_splat_light_gore`,
+  `dev_gunshot_hit_splats_blood`. Dev suite: **85 PASS, 0 FAIL**; play suite: **149 PASS,
+  0 FAIL**. Windowed Forward+ frames checked with a temporary driver (removed); no script or
+  shader errors. Backup: `../backup_pre_light_gore_2026-12-24`; report:
+  `docs/LIGHT_GORE_REPORT.md`.
+- Not done: human playtest.

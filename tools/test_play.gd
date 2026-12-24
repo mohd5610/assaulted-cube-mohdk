@@ -929,7 +929,8 @@ func _run() -> void:
 		_check("p6_grenade_throw_velocity_nonzero", threw_proj != null and threw_proj.vel.length() > 0.1 and threw_proj.state == 1, "vel=%s" % (str(threw_proj.vel) if threw_proj != null else "none"))
 		await _wait_physics(70)
 		_check("p6_grenade_throwwait_then_keeps_slot_with_mag", p._nade_state == Player.GST_NONE and p.current_gun == WeaponDB.GRENADE and int(p.mag[WeaponDB.GRENADE]) == 1, "gun=%d state=%d mag=%d" % [p.current_gun, p._nade_state, int(p.mag[WeaponDB.GRENADE])])
-		# Explosion damage: 200*(1-dist/10) at 8 cubes = 40 damage; lethal + 1 frag at 4 cubes.
+		# Explosion damage (Phase 14: blast radius 16 cubes, was 10): 200*(1-dist/16).
+		# At 12 cubes the bot takes 50 damage (the old radius 10 gave 0 there).
 		var eb: Bot = bots[1] as Bot
 		eb.spawn({"pos": bf6, "yaw": 180.0})
 		await _wait_physics(5)
@@ -939,10 +940,26 @@ func _run() -> void:
 		if threw_proj != null:
 			threw_proj.vel = Vector3.ZERO
 			var emid: Vector3 = eb.motion.o + Vector3(0.0, 0.0, -1.9)
-			threw_proj.pos = emid + Vector3(8.0, 0.0, 0.0)
+			threw_proj.pos = emid + Vector3(12.0, 0.0, 0.0)
 			threw_proj.activated_ms = float(_gs.sim_ms) - 1999.0
 		await _wait_physics(2)
-		_check("p6_grenade_explosion_40_damage_at_8", _gs.projectiles.is_empty() and eb.alive and absi(eb.health - 60) <= 2, "alive=%s hp=%d proj=%d" % [str(eb.alive), eb.health, _gs.projectiles.size()])
+		_check("p6_grenade_explosion_50_damage_at_12", _gs.projectiles.is_empty() and eb.alive and absi(eb.health - 50) <= 2, "alive=%s hp=%d proj=%d radius=%.1f" % [str(eb.alive), eb.health, _gs.projectiles.size(), GrenadeProjectile.EXPLOSION_RADIUS])
+		# Smoke leaves the blast: a SmokeFX plume with puffs and embers is in the world.
+		var smoke_after: Array = get_tree().get_nodes_in_group("explosion_smoke")
+		var smoke_first: SmokeFX = smoke_after[0] as SmokeFX if not smoke_after.is_empty() else null
+		_check("p6_grenade_explosion_smoke_spawns", smoke_first != null and smoke_first.puffs.size() >= 20 and smoke_first.embers.size() >= 12, "plumes=%d puffs=%d embers=%d" % [smoke_after.size(), smoke_first.puffs.size() if smoke_first != null else 0, smoke_first.embers.size() if smoke_first != null else 0])
+		# Outside the blast radius: 16.5 cubes away takes no damage.
+		eb.health = 100
+		var g_far := GrenadeProjectile.new()
+		var bmid_far: Vector3 = eb.motion.o + Vector3(0.0, 0.0, -1.9)
+		g_far.setup(_gs, m, p, p.player_name, false, bmid_far + Vector3(16.5, 0.0, 0.0), float(_gs.sim_ms))
+		g_far.state = 1
+		g_far.activated_ms = float(_gs.sim_ms) - 1999.0
+		_gs.add_grenade(g_far)
+		await _wait_physics(2)
+		_check("p6_grenade_beyond_radius_no_damage", eb.alive and eb.health == 100 and _gs.projectiles.is_empty(), "alive=%s hp=%d" % [str(eb.alive), eb.health])
+		for sn in get_tree().get_nodes_in_group("explosion_smoke"):
+			sn.queue_free()
 		# Lethal close explosion: bot dies, player gets exactly 1 frag + gib message.
 		eb.alive = true
 		eb.visible = true
@@ -961,6 +978,8 @@ func _run() -> void:
 		if hud6._messages.size() > 0:
 			kill_msg6 = str((hud6._messages[hud6._messages.size() - 1] as Dictionary).get("text", ""))
 		_check("p6_grenade_kill_one_frag_and_gib_msg", not eb.alive and int(_gs.player_score) == score_before6 + 1 and kill_msg6.find("gib") >= 0, "alive=%s score=%d->%d msg='%s'" % [str(eb.alive), score_before6, int(_gs.player_score), kill_msg6])
+		for sn2 in get_tree().get_nodes_in_group("explosion_smoke"):
+			sn2.queue_free()
 		# Projectile bounce physics settles on the floor (AC movebounceent).
 		var gb := GrenadeProjectile.new()
 		gb.setup(_gs, m, p, "bounce", false, Vector3(-pf6.x, -pf6.z, fl6 + 2.0), float(_gs.sim_ms))

@@ -391,10 +391,12 @@ func _explode_grenade(g) -> void:
 	g.exploded = true
 	g.destroy_visual()
 	var pos_ac: Vector3 = g.pos
-	ImpactFX.explosion(world_root, _godot_from_ac(pos_ac))
+	var exp_pos: Vector3 = _godot_from_ac(pos_ac)
+	var exp_rad: float = GrenadeProjectile.EXPLOSION_RADIUS
+	var floor_y: float = map.floor_at_pos(exp_pos) if map != null else NAN
+	ImpactFX.explosion(world_root, exp_pos, exp_rad, floor_y)
 	Sfx.play(world_root, "res://assets/audio/weapon/grenade_exp.ogg", 0.0, randf_range(0.97, 1.03))
 	var damage: int = int(WeaponDB.def(WeaponDB.GRENADE)["damage"])
-	const EXPDAMRAD := 10.0
 	var owner = g.owner_actor
 	for a in actors():
 		if a == null:
@@ -415,9 +417,9 @@ func _explode_grenade(g) -> void:
 		var mid: Vector3 = Vector3(tm.o.x, tm.o.y, tm.o.z + (aboveeye - tm.eyeheight) * 0.5)
 		var diff: Vector3 = mid - pos_ac
 		var dist: float = diff.length()
-		if dist >= EXPDAMRAD:
+		if dist >= exp_rad:
 			continue
-		var dmg: int = int(float(damage) * (1.0 - dist / EXPDAMRAD))
+		var dmg: int = int(float(damage) * (1.0 - dist / exp_rad))
 		if dmg <= 0:
 			continue
 		var dir_ac: Vector3 = diff / dist if dist > 0.0001 else Vector3.ZERO
@@ -789,11 +791,21 @@ func _world_impact_ac(pos_ac: Vector3) -> void:
 	ImpactFX.spark(world_root, _godot_from_ac(pos_ac), Color(1.0, 0.82, 0.45, 1.0), 0.16)
 
 
-func _apply_hit_impact(gun_id: int, shooter, target, zone: int, point_ac: Vector3) -> void:
+func _apply_hit_impact(gun_id: int, shooter, target, zone: int, point_ac: Vector3, dir_ac := Vector3.ZERO) -> void:
 	var col := Color(1.0, 0.82, 0.3, 1.0) if zone == 2 else Color(1.0, 0.25, 0.2, 1.0)
 	if target == player:
 		col = Color(1.0, 0.3, 0.2, 1.0)
 	ImpactFX.spark(world_root, _godot_from_ac(point_ac), col, 0.3 if gun_id == WeaponDB.SNIPER else 0.24)
+	# Light gore (visual only): a dark red blood splat at the hit point, thrown along the
+	# shot. Heavier hits (sniper, shotgun, head) splat a bit more; a knife less.
+	var gore_amt := 1.0
+	if gun_id == WeaponDB.SNIPER or gun_id == WeaponDB.SHOTGUN:
+		gore_amt = 1.45
+	elif gun_id == WeaponDB.KNIFE:
+		gore_amt = 0.85
+	elif zone == 2:
+		gore_amt = 1.2
+	BloodFX.spawn(world_root, _godot_from_ac(point_ac), _godot_from_ac(dir_ac), gore_amt)
 
 
 func world_aim_ac(eye_ac: Vector3, dir_ac: Vector3, max_dist: float = 1000.0) -> Vector3:
@@ -854,7 +866,7 @@ func _resolve_gun_shot_hit(shooter, gun_id: int, from_ac: Vector3, to_ac: Vector
 		elif gun_id == WeaponDB.SNIPER and shooter == player and zone == 2:
 			dmg *= 3
 			gib = true
-		_apply_hit_impact(gun_id, shooter, target, zone, point_ac)
+		_apply_hit_impact(gun_id, shooter, target, zone, point_ac, dir_ac)
 		var bot: Bot = target as Bot
 		if bot != null:
 			var killed: bool = bot.take_damage(dmg, gun_id, gib, shooter)
@@ -962,7 +974,7 @@ func _resolve_shotgun(shooter, from_ac: Vector3, to_ac: Vector3) -> Dictionary:
 		var bot: Bot = target as Bot
 		if bot != null:
 			var killed: bool = bot.take_damage(dmgreal, WeaponDB.SHOTGUN, gib, shooter)
-			_apply_hit_impact(WeaponDB.SHOTGUN, shooter, target, 1, bot.motion.o)
+			_apply_hit_impact(WeaponDB.SHOTGUN, shooter, target, 1, bot.motion.o, (to_ac - from_ac).normalized())
 			if killed:
 				if shooter == player:
 					_on_bot_killed(bot, WeaponDB.SHOTGUN, gib)

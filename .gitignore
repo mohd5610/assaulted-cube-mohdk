@@ -1,2 +1,8 @@
-# Godot 4 generated cache (re-created by the editor on open/import)
+# Godot 4+ specific ignores
 .godot/
+/android/
+# Local build output, editor agent add-ons and large test screenshots
+build/
+addons/
+docs/compare/
+tools/__pycache__/

@@ -10,17 +10,14 @@ config_version=5
 
 [application]
 
-config/name="AssaultCube Godot"
-config/description="AssaultCube remake in Godot 4 (GDScript). Single-player vs bots."
+config/name="Assault Cube - Godot"
 run/main_scene="res://scenes/main.tscn"
-config/features=PackedStringArray("4.8", "GL Compatibility")
+config/features=PackedStringArray("4.8", "Forward Plus")
 config/icon="res://icon.svg"
 
 [autoload]
 
-Game="*res://scripts/autoload/game_manager.gd"
-Sfx="*res://scripts/autoload/audio_manager.gd"
-Net="*res://scripts/autoload/net_manager.gd"
+Settings="*res://scripts/settings.gd"
 
 [display]
 
@@ -29,13 +26,22 @@ window/size/viewport_height=720
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 
+[gui]
+
+common/auto_focus_strategy=1
+
+[input_devices]
+
+joypads/ignore_joypad_on_unfocused_application=true
+
 [physics]
 
-3d/default_gravity=18.0
+3d/physics_engine="Jolt Physics"
+common/physics_ticks_per_second=200
+common/max_physics_steps_per_frame=16
 
 [rendering]
 
-renderer/rendering_method="gl_compatibility"
-renderer/rendering_method.mobile="gl_compatibility"
-anti_aliasing/quality/msaa_3d=1
-textures/default_filters/use_nearest_mipmap_filter=false
+rendering_device/driver.windows="d3d12"
+lights_and_shadows/multi_bounce_occlusion/enabled=true
+anti_aliasing/quality/msaa_3d=2
